@@ -11,6 +11,8 @@ counterparts are replaced with placeholders.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 ACTIVE_CODE = "LP00999999999"
 DELIVERED_CODE = "LP00123456789"
 
@@ -24,12 +26,13 @@ UNKNOWN_MODULE_ENTRY = {
 
 
 def trace(action_code: str, time_ms: int, desc: str) -> dict:
-    """One entry of Cainiao's ``detailList`` timeline."""
+    """One entry of Cainiao's ``detailList`` timeline, stamped in China."""
+    local = datetime.fromtimestamp(time_ms / 1000, timezone(timedelta(hours=8)))
     return {
         "actionCode": action_code,
         "time": time_ms,
-        "timeStr": "2026-04-26 10:40:00",
-        "timeZone": "GMT+02:00",
+        "timeStr": local.strftime("%Y-%m-%d %H:%M:%S"),
+        "timeZone": "GMT+08:00",
         "desc": desc,
         "standerdDesc": desc,  # Cainiao's spelling, not ours
     }

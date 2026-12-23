@@ -16,7 +16,7 @@ carriers on purpose.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 import logging
 import re
 from typing import Any
@@ -184,7 +184,10 @@ def map_parcel_status(raw: dict) -> ParcelStatus:
 
     events = [e for e in (raw.get("detailList") or []) if isinstance(e, dict)]
     if events:
-        newest = max(events, key=lambda e: e.get("time") or 0)
+        newest = max(
+            events,
+            key=lambda e: parse_iso(event_time(e)) or datetime.min.replace(tzinfo=UTC),
+        )
         return _lookup(newest.get("actionCode")) or ParcelStatus.UNKNOWN
     return ParcelStatus.UNKNOWN
 
@@ -233,6 +236,61 @@ def to_iso_timestamp(value: Any) -> str | None:
     return str(value)
 
 
+_ZONE_RE = re.compile(
+    r"^(?:GMT|UTC)\s*(?:([+-])(\d{1,2})(?::?(\d{2}))?)?$", re.IGNORECASE
+)
+_unparsed_zones_logged: set[str] = set()
+
+
+def _zone(value: Any) -> tzinfo | None:
+    """Parse Cainiao's ``timeZone`` (``GMT+0``, ``GMT+8``, ``GMT+0800``, ``GMT+08:00``)."""
+    match = _ZONE_RE.match(str(value).strip()) if value else None
+    if match is None:
+        return None
+    sign, hours, minutes = match.groups()
+    if sign is None:
+        return UTC
+    offset = timedelta(hours=int(hours), minutes=int(minutes or 0))
+    return timezone(-offset if sign == "-" else offset)
+
+
+def _warn_unparsed_zone(value: Any) -> None:
+    key = str(value)
+    if key in _unparsed_zones_logged:
+        return
+    _unparsed_zones_logged.add(key)
+    _LOGGER.warning(
+        "Unrecognised Cainiao time zone — help us parse it. Open an issue and "
+        "paste this line: %s\n  timeZone=%r → falling back to the epoch time, "
+        "which can be hours off",
+        NEW_ISSUE_URL,
+        value,
+    )
+
+
+def event_time(event: dict) -> str | None:
+    """Return an event's moment as an ISO 8601 UTC string.
+
+    ``timeStr`` in ``timeZone`` is the event's true local time. The ``time``
+    epoch is that same wall clock read as GMT+8 whatever the zone, so it is
+    only right for events stamped in China; it is the fallback when the pair
+    is missing or the zone cannot be read.
+    """
+    local, zone_value = event.get("timeStr"), event.get("timeZone")
+    if local and zone_value:
+        zone = _zone(zone_value)
+        if zone is None:
+            _warn_unparsed_zone(zone_value)
+        else:
+            try:
+                naive = datetime.strptime(str(local).strip(), "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                pass
+            else:
+                return naive.replace(tzinfo=zone).astimezone(UTC).isoformat()
+    return to_iso_timestamp(event.get("time") or local)
+
+
 def build_history(
     events: list | None, *, max_events: int = HISTORY_MAX_EVENTS
 ) -> list[dict]:
@@ -245,8 +303,8 @@ def build_history(
     newest and capped to the most recent ``max_events``.
 
     Cainiao ships the whole timeline as ``detailList`` in the same response, so
-    enabling history costs no extra request. Each entry carries ``time`` (epoch
-    milliseconds), a human-readable ``desc``/``standerdDesc`` — that spelling is
+    enabling history costs no extra request. Each entry carries its time (see
+    :func:`event_time`), a human-readable ``desc``/``standerdDesc`` — that spelling is
     Cainiao's, not a typo here — and an ``actionCode`` we map where we can.
     """
     parseable: list[tuple[datetime, dict]] = []
@@ -254,7 +312,7 @@ def build_history(
     for event in events or []:
         if not isinstance(event, dict):
             continue
-        timestamp = to_iso_timestamp(event.get("time") or event.get("timeStr"))
+        timestamp = event_time(event)
         if not timestamp:
             continue
         entry = {
@@ -434,13 +492,12 @@ def normalize_parcel(raw: dict, *, include_history: bool = False) -> dict:
     (Cainiao spans several countries and names no zone). The window is cleared
     at a pickup point, on a return and once delivered.
 
-    ``delivered_at`` comes from the latest trace's timestamp, which is the
-    delivery scan once the parcel is delivered.
+    ``delivered_at`` comes from the latest trace's time (see :func:`event_time`),
+    which is the delivery scan once the parcel is delivered.
 
     ``raw`` keeps everything Cainiao sends that has no canonical home:
     ``originCountry`` / ``destCountry``, the handoff carrier in ``destCpInfo``,
-    and each event's ``timeStr`` / ``timeZone`` (the local wall-clock rendering
-    of a timestamp we publish in UTC).
+    and each event's ``time`` / ``timeStr`` / ``timeZone`` as Cainiao sent them.
     """
     tracking_code = raw.get("mailNo")
     status = map_parcel_status(raw)
@@ -475,9 +532,7 @@ def normalize_parcel(raw: dict, *, include_history: bool = False) -> dict:
         or latest_trace.get("desc")
         or raw.get("status"),
         "delivered": delivered,
-        "delivered_at": (
-            to_iso_timestamp(latest_trace.get("time")) if delivered else None
-        ),
+        "delivered_at": (event_time(latest_trace) if delivered else None),
         "planned_from": planned_from,
         "planned_to": planned_to,
         "pickup": is_pickup(None, status, event_statuses),

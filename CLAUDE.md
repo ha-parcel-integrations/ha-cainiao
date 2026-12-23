@@ -58,6 +58,10 @@ the two in agreement if that ever changes.
   one moment and run to 23:59:59 the same day in Home Assistant's zone (Cainiao
   spans several countries and names no zone). The window is emptied at
   `at_pickup_point`, `returning` and `delivered`.
+- **Event times come from `timeStr` in `timeZone`, not the `time` epoch**
+  (issue #15). The epoch is `timeStr` read as GMT+8 whatever the zone, so it is
+  hours off for every event stamped outside China. It is only the fallback;
+  an unreadable `timeZone` logs a one-shot warning.
 - **`pickup` is `True` once any timeline event mapped to `at_pickup_point`**, and
   stays `True` after collection; `pickup_point` is always `None` (Cainiao never
   names the point). `en_route_to_pickup_point` is exposed anyway (active, `pickup`

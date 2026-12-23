@@ -22,6 +22,7 @@ from custom_components.cainiao.const import (
 from custom_components.cainiao.parcels import (
     apply_delivered_filter,
     build_history,
+    event_time,
     handoff_number,
     map_event_status,
     map_parcel_status,
@@ -190,6 +191,62 @@ def test_build_history_handles_missing_and_malformed():
     assert build_history(None) == []
     assert build_history([{"actionCode": "LH_DEPART"}]) == []  # no timestamp
     assert build_history(["not-a-dict"]) == []
+
+
+# Issue #15: events stamped outside China carry an epoch that reads their
+# local ``timeStr`` as GMT+8; ``timeStr`` in ``timeZone`` is the true moment.
+def test_event_time_reads_time_str_in_its_own_zone():
+    signed = {
+        "time": 1797913421000,
+        "timeStr": "2026-12-22 12:23:41",
+        "timeZone": "GMT+0",
+        "actionCode": "GTMS_SIGNED",
+    }
+    assert event_time(signed) == "2026-12-22T12:23:41+00:00"
+    assert (
+        event_time({"timeStr": "2026-12-20 12:00:00", "timeZone": "GMT+1"})
+        == "2026-12-20T11:00:00+00:00"
+    )
+    assert (
+        event_time({"timeStr": "2026-12-18 00:16:20", "timeZone": "GMT+0800"})
+        == "2026-12-17T16:16:20+00:00"
+    )
+    assert (
+        event_time({"timeStr": "2026-12-18 00:16:20", "timeZone": "GMT-05:30"})
+        == "2026-12-18T05:46:20+00:00"
+    )
+
+
+def test_event_time_falls_back_to_the_epoch(caplog):
+    assert event_time({"time": 1_777_200_000_000}) == "2026-04-26T10:40:00+00:00"
+    assert (
+        event_time(
+            {"time": 1_777_200_000_000, "timeStr": "garbage", "timeZone": "GMT+1"}
+        )
+        == "2026-04-26T10:40:00+00:00"
+    )
+    odd = {
+        "time": 1_777_200_000_000,
+        "timeStr": "2026-04-26 18:40:00",
+        "timeZone": "CET",
+    }
+    assert event_time(odd) == "2026-04-26T10:40:00+00:00"
+    event_time(odd)
+    assert caplog.text.count("Unrecognised Cainiao time zone") == 1
+
+
+def test_delivered_at_uses_the_local_time_not_the_skewed_epoch():
+    signed = {
+        "time": 1797913421000,
+        "timeStr": "2026-12-22 12:23:41",
+        "timeZone": "GMT+0",
+        "actionCode": "GTMS_SIGNED",
+        "standerdDesc": "Package delivered",
+    }
+    parcel = normalize_parcel(
+        {"mailNo": "LP1", "latestTrace": signed, "detailList": [signed]}
+    )
+    assert parcel["delivered_at"] == "2026-12-22T12:23:41+00:00"
 
 
 def test_build_history_falls_back_to_the_action_code():
