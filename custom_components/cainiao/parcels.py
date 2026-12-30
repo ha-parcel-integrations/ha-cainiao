@@ -94,6 +94,10 @@ _ACTION_MAP: dict[str, ParcelStatus] = {
     "TD_TRANS_DEPART": ParcelStatus.IN_TRANSIT,
     "TD_TRANS_ARRIVE": ParcelStatus.IN_TRANSIT,
     "TD_TRANS_ARRIVE_C": ParcelStatus.IN_TRANSIT,
+    "TD_TRANSWH_OUTBOUND": ParcelStatus.IN_TRANSIT,
+    "TD_TRANS_DEPART_C": ParcelStatus.IN_TRANSIT,
+    # At the local delivery company, waiting to move to the final office.
+    "TD_TRANS_ARRIVE_DCP": ParcelStatus.IN_TRANSIT,
     # Import customs in the destination country.
     "CC_HO_IN_SUCCESS": ParcelStatus.IN_TRANSIT,
     "CC_IM_START": ParcelStatus.IN_TRANSIT,
