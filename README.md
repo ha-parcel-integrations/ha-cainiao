@@ -187,7 +187,7 @@ logger:
 ## How you can help
 
 Cainiao describes each scan with an **action code** — `LH_DEPART`,
-`GTMS_SIGNED`, and so on. The integration maps 41 of them, confirmed against
+`GTMS_SIGNED`, and so on. The integration maps 45 of them, confirmed against
 real-parcel logs from users, but it is certainly not complete.
 
 An unrecognised code makes the parcel report `unknown` rather than guessing,
